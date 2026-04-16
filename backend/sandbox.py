@@ -82,6 +82,7 @@ class DockerSandbox:
     image: str
     challenge_dir: str
     memory_limit: str = "16g"
+    nano_cpus: int = 4_000_000_000  # 4 CPU cores (4 * 1e9 nanocpus)
     workspace_dir: str = ""
     _container: Any = field(default=None, repr=False)
     _docker: Any = field(default=None, repr=False)
@@ -136,7 +137,7 @@ class DockerSandbox:
                     "SecurityOpt": ["seccomp=unconfined"],
                     "Devices": [{"PathOnHost": "/dev/loop-control", "PathInContainer": "/dev/loop-control", "CgroupPermissions": "rwm"}],
                     "Memory": self._parse_memory_limit(),
-                    "NanoCpus": int(2 * 1e9),
+                    "NanoCpus": self.nano_cpus,
                 },
             }
 

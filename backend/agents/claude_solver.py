@@ -69,7 +69,8 @@ class ClaudeSolver:
         self.sandbox = DockerSandbox(
             image=getattr(settings, "sandbox_image", "ctf-sandbox"),
             challenge_dir=challenge_dir,
-            memory_limit=getattr(settings, "container_memory_limit", "4g"),
+            memory_limit=getattr(settings, "container_memory_limit", "16g"),
+            nano_cpus=getattr(settings, "container_nano_cpus", 4_000_000_000),
         )
         self.loop_detector = LoopDetector()
         self.tracer = SolverTracer(meta.name, self.model_id)
