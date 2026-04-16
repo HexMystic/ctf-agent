@@ -28,6 +28,7 @@ def build_deps(
     model_specs: list[str] | None = None,
     challenges_root: str = "challenges",
     no_submit: bool = False,
+    parallel_models: bool = False,
     challenge_dirs: dict[str, str] | None = None,
     challenge_metas: dict[str, ChallengeMeta] | None = None,
 ) -> tuple[CTFdClient, CostTracker, CoordinatorDeps]:
@@ -49,7 +50,8 @@ def build_deps(
         model_specs=specs,
         challenges_root=challenges_root,
         no_submit=no_submit,
-        max_concurrent_challenges=getattr(settings, "max_concurrent_challenges", 10),
+        parallel_models=parallel_models,
+        max_concurrent_challenges=getattr(settings, "max_concurrent_challenges", 8),
         challenge_dirs=challenge_dirs or {},
         challenge_metas=challenge_metas or {},
     )

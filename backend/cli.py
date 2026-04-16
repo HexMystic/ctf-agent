@@ -11,7 +11,7 @@ import click
 from rich.console import Console
 
 from backend.config import Settings
-from backend.models import DEFAULT_MODELS
+from backend.models import DEFAULT_MODELS, FALLBACK_MODEL
 
 console = Console()
 
@@ -35,10 +35,12 @@ def _setup_logging(verbose: bool = False) -> None:
 @click.option("--models", multiple=True, help="Model specs (default: all configured)")
 @click.option("--challenge", default=None, help="Solve a single challenge directory")
 @click.option("--challenges-dir", default="challenges", help="Directory for challenge files")
-@click.option("--no-submit", is_flag=True, help="Dry run — don't submit flags")
-@click.option("--coordinator-model", default=None, help="Model for coordinator (default: claude-opus-4-6)")
-@click.option("--coordinator", default="claude", type=click.Choice(["claude", "codex"]), help="Coordinator backend")
-@click.option("--max-challenges", default=10, type=int, help="Max challenges solved concurrently")
+@click.option("--submit", is_flag=True, help="Submit flags to CTFd automatically (default: write-up only, no submission)")
+@click.option("--coordinator-model", default=None, help="Model for coordinator (default: codex/gpt-5.4)")
+@click.option("--coordinator", default="codex", type=click.Choice(["claude", "codex"]), help="Coordinator backend")
+@click.option("--max-challenges", default=8, type=int, help="Max challenges solved concurrently")
+@click.option("--nano-cpus", default=None, type=int, help="CPU limit per container in nanocpus (default: 4_000_000_000 = 4 CPUs)")
+@click.option("--parallel-models", is_flag=True, help="Race all models simultaneously instead of sequential cascade (quota-intensive)")
 @click.option("--msg-port", default=0, type=int, help="Operator message port (0 = auto)")
 @click.option("-v", "--verbose", is_flag=True, help="Verbose logging")
 def main(
@@ -48,18 +50,24 @@ def main(
     models: tuple[str, ...],
     challenge: str | None,
     challenges_dir: str,
-    no_submit: bool,
+    submit: bool,
     coordinator_model: str | None,
     coordinator: str,
     max_challenges: int,
+    nano_cpus: int | None,
+    parallel_models: bool,
     msg_port: int,
     verbose: bool,
 ) -> None:
-    """CTF Agent — multi-model solver swarm.
+    """CTF Agent — multi-model solver with sequential cascade.
 
+    By default, flags are written to flags.txt and writeups/ — NOT submitted to CTFd.
+    Pass --submit to enable automatic flag submission.
     Run without --challenge to start the full coordinator (Ctrl+C to stop).
     """
     _setup_logging(verbose)
+
+    no_submit = not submit  # default: no auto-submission
 
     settings = Settings(sandbox_image=image)
     if ctfd_url:
@@ -67,20 +75,25 @@ def main(
     if ctfd_token:
         settings.ctfd_token = ctfd_token
     settings.max_concurrent_challenges = max_challenges
+    if nano_cpus is not None:
+        settings.container_nano_cpus = nano_cpus
 
     model_specs = list(models) if models else list(DEFAULT_MODELS)
 
     console.print("[bold]CTF Agent v2[/bold]")
-    console.print(f"  CTFd: {settings.ctfd_url}")
-    console.print(f"  Models: {', '.join(model_specs)}")
-    console.print(f"  Image: {settings.sandbox_image}")
-    console.print(f"  Max challenges: {max_challenges}")
+    console.print(f"  CTFd:          {settings.ctfd_url}")
+    console.print(f"  Models:        {', '.join(model_specs)}")
+    console.print(f"  Fallback:      {FALLBACK_MODEL}")
+    console.print(f"  Mode:          {'parallel race' if parallel_models else 'sequential cascade'}")
+    console.print(f"  Submission:    {'auto-submit to CTFd' if submit else 'write-up only (flags.txt)'}")
+    console.print(f"  Image:         {settings.sandbox_image}")
+    console.print(f"  Max challenges:{max_challenges}")
     console.print()
 
     if challenge:
-        asyncio.run(_run_single(settings, challenge, model_specs, no_submit, max_challenges))
+        asyncio.run(_run_single(settings, challenge, model_specs, no_submit, max_challenges, parallel_models))
     else:
-        asyncio.run(_run_coordinator(settings, model_specs, challenges_dir, no_submit, coordinator_model, coordinator, max_challenges, msg_port))
+        asyncio.run(_run_coordinator(settings, model_specs, challenges_dir, no_submit, coordinator_model, coordinator, max_challenges, msg_port, parallel_models))
 
 
 async def _run_single(
@@ -89,6 +102,7 @@ async def _run_single(
     model_specs: list[str],
     no_submit: bool,
     max_challenges: int,
+    parallel_models: bool = False,
 ) -> None:
     """Run a single challenge with a swarm."""
     from backend.agents.swarm import ChallengeSwarm
@@ -96,6 +110,7 @@ async def _run_single(
     from backend.ctfd import CTFdClient
     from backend.prompts import ChallengeMeta
     from backend.sandbox import cleanup_orphan_containers, configure_semaphore
+    from backend.solver_base import FLAG_FOUND
 
     max_containers = max_challenges * len(model_specs)
     configure_semaphore(max_containers)
@@ -125,14 +140,25 @@ async def _run_single(
         cost_tracker=cost_tracker,
         settings=settings,
         model_specs=model_specs,
+        fallback_model=FALLBACK_MODEL,
+        parallel_models=parallel_models,
         no_submit=no_submit,
     )
 
     try:
         result = await swarm.run()
-        from backend.solver_base import FLAG_FOUND
         if result and result.status == FLAG_FOUND:
             console.print(f"\n[bold green]FLAG FOUND:[/bold green] {result.flag}")
+            if result.log_path:
+                try:
+                    from backend.writeup import append_flag, generate_writeup, update_index
+                    wp_path = generate_writeup(meta.name, meta.category, result.flag, result.log_path)
+                    append_flag("flags.txt", meta.name, meta.category, result.flag)
+                    update_index("writeups")
+                    console.print(f"[bold cyan]Write-up:[/bold cyan] {wp_path}")
+                    console.print(f"[bold cyan]Flag appended to:[/bold cyan] flags.txt")
+                except Exception as exc:
+                    console.print(f"[yellow]Write-up generation failed:[/yellow] {exc}")
         else:
             console.print("\n[bold red]No flag found.[/bold red]")
 
@@ -153,6 +179,7 @@ async def _run_coordinator(
     coordinator_backend: str,
     max_challenges: int,
     msg_port: int = 0,
+    parallel_models: bool = False,
 ) -> None:
     """Run the full coordinator (continuous until Ctrl+C)."""
     from backend.sandbox import cleanup_orphan_containers, configure_semaphore
@@ -171,6 +198,7 @@ async def _run_coordinator(
             no_submit=no_submit,
             coordinator_model=coordinator_model,
             msg_port=msg_port,
+            parallel_models=parallel_models,
         )
     else:
         from backend.agents.claude_coordinator import run_claude_coordinator
@@ -181,6 +209,7 @@ async def _run_coordinator(
             no_submit=no_submit,
             coordinator_model=coordinator_model,
             msg_port=msg_port,
+            parallel_models=parallel_models,
         )
 
     console.print("\n[bold]Final Results:[/bold]")

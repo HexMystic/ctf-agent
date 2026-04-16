@@ -43,7 +43,8 @@ class CoordinatorDeps:
     model_specs: list[str] = field(default_factory=list)
     challenges_root: str = "challenges"
     no_submit: bool = False
-    max_concurrent_challenges: int = 10
+    parallel_models: bool = False  # if True, race all models; if False, sequential cascade
+    max_concurrent_challenges: int = 8
 
     msg_port: int = 0  # 0 = auto-pick free port
 
