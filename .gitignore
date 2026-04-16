@@ -21,6 +21,10 @@ build/
 .ruff_cache/
 uv.lock
 
+# CTF output (flags and write-ups — never commit competition results)
+flags.txt
+writeups/
+
 # Runtime
 workspace/
 codex-schema-*/
