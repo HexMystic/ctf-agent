@@ -1,4 +1,4 @@
-"""ChallengeSwarm — Parallel solvers racing on one challenge."""
+"""ChallengeSwarm — Sequential model cascade for one challenge."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import logging
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
+
+from rich.console import Console
 
 from backend.agents.solver import Solver
 from backend.cost_tracker import CostTracker
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
     from backend.config import Settings
 
 logger = logging.getLogger(__name__)
+_console = Console()
 
 
 # Quota fallback: map subscription-backed providers to API-backed equivalents
@@ -53,7 +56,9 @@ class ChallengeSwarm:
     cost_tracker: CostTracker
     settings: Settings
     model_specs: list[str] = field(default_factory=lambda: list(DEFAULT_MODELS))
+    fallback_model: str | None = None  # tried only if ALL model_specs give up
     no_submit: bool = False
+    parallel_models: bool = False  # if True, race all models simultaneously (quota-intensive)
     coordinator_inbox: asyncio.Queue | None = None
 
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
@@ -293,16 +298,51 @@ class ChallengeSwarm:
         return result, solver
 
     async def run(self) -> SolverResult | None:
-        """Run all solvers in parallel. Returns the winner's result or None."""
+        """Try models one at a time (sequential cascade) to conserve API quota.
+
+        Order: model_specs[0] → [1] → [2] → fallback_model (Claude, last resort).
+        Pass parallel_models=True to restore the original race-all behaviour.
+        """
+        if self.parallel_models:
+            return await self._run_parallel()
+
+        # Sequential cascade
+        all_specs = list(self.model_specs)
+        if self.fallback_model:
+            all_specs.append(self.fallback_model)
+
+        for i, spec in enumerate(all_specs):
+            self.cancel_event.clear()
+            label = f"[{self.meta.name}] Trying model {i + 1}/{len(all_specs)}: {spec}"
+            logger.info(label)
+
+            result = await self._run_solver(spec)
+
+            if result and result.status == FLAG_FOUND:
+                return result
+
+            if result and result.status == QUOTA_ERROR:
+                _console.print(
+                    f"\n[bold yellow]⚠  CODEX QUOTA EXHAUSTED[/bold yellow] "
+                    f"({self.meta.name} / {spec})\n"
+                    "   In VS Code: click your profile → Sign out → Sign in with a new account.\n"
+                    "   Then re-run the agent to continue.\n"
+                )
+                # Stop trying further models that use the same provider
+                break
+
+        self.cancel_event.set()
+        return self.winner
+
+    async def _run_parallel(self) -> SolverResult | None:
+        """Original behaviour: race all model_specs simultaneously."""
         tasks = [
             asyncio.create_task(self._run_solver(spec), name=f"solver-{spec}")
             for spec in self.model_specs
         ]
-
         try:
             while tasks:
                 done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-
                 for task in done:
                     try:
                         result = task.result()
@@ -314,9 +354,7 @@ class ChallengeSwarm:
                             p.cancel()
                         await asyncio.gather(*pending, return_exceptions=True)
                         return result
-
                 tasks = list(pending)
-
             self.cancel_event.set()
             return self.winner
         except Exception as e:
