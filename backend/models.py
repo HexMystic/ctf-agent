@@ -27,18 +27,6 @@ DEFAULT_MODELS: list[str] = [
 # Fallback model — only used if ALL primary models give up
 FALLBACK_MODEL: str = "claude-sdk/claude-sonnet-4-6/medium"
 
-# Context window sizes (tokens)
-CONTEXT_WINDOWS: dict[str, int] = {
-    "us.anthropic.claude-opus-4-6-v1": 1_000_000,
-    "claude-opus-4-6": 1_000_000,
-    "claude-sonnet-4-6": 200_000,
-    "gpt-5.4": 1_000_000,
-    "gpt-5.4-mini": 400_000,
-    "gpt-5.3-codex": 1_000_000,
-    "gpt-5.3-codex-spark": 128_000,
-    "gemini-3-flash-preview": 1_000_000,
-}
-
 # Models that support vision
 VISION_MODELS: set[str] = {
     "us.anthropic.claude-opus-4-6-v1",
@@ -153,8 +141,3 @@ def effort_from_spec(spec: str) -> str | None:
 def supports_vision(spec: str) -> bool:
     """Check if a model spec supports vision."""
     return model_id_from_spec(spec) in VISION_MODELS
-
-
-def context_window(spec: str) -> int:
-    """Get context window size for a model spec."""
-    return CONTEXT_WINDOWS.get(model_id_from_spec(spec), 200_000)

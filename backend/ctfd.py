@@ -253,6 +253,7 @@ class CTFdClient:
             "connection_info": challenge.get("connection_info") or "",
             "tags": tags,
             "solves": challenge.get("solves", 0),
+            "max_attempts": challenge.get("max_attempts") or 0,
         }
         # Add hints
         hints = []

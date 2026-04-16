@@ -27,7 +27,6 @@ class Settings(BaseSettings):
     # Infra
     sandbox_image: str = "ctf-sandbox"
     max_concurrent_challenges: int = 8
-    max_attempts_per_challenge: int = 3
     container_memory_limit: str = "16g"
     container_nano_cpus: int = 4_000_000_000  # 4 CPU cores per container (4 * 1e9 nanocpus)
 

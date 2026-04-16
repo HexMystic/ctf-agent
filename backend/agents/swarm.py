@@ -70,6 +70,7 @@ class ChallengeSwarm:
     _submit_count: dict[str, int] = field(default_factory=dict)  # per-model wrong submission count
     _submitted_flags: set[str] = field(default_factory=set)  # dedup exact flags
     _last_submit_time: dict[str, float] = field(default_factory=dict)  # per-model last submit timestamp
+    _total_wrong: int = 0  # total incorrect submissions across all models (for attempt guard)
     message_bus: ChallengeMessageBus = field(default_factory=ChallengeMessageBus)
 
     def _create_solver(self, model_spec: str):
@@ -157,6 +158,13 @@ class ChallengeSwarm:
     # Escalating cooldowns after incorrect submissions (per model)
     SUBMISSION_COOLDOWNS = [0, 30, 120, 300, 600]  # 0s, 30s, 2min, 5min, 10min
 
+    def _spare_attempts(self) -> int:
+        """How many attempts to keep in reserve (based on max_attempts)."""
+        mx = self.meta.max_attempts
+        if mx <= 0:
+            return 0  # unlimited
+        return 3 if mx >= 10 else 2
+
     async def try_submit_flag(self, flag: str, model_spec: str) -> tuple[str, bool]:
         """Cooldown-gated, deduplicated flag submission. Returns (display, is_confirmed)."""
         async with self._flag_lock:
@@ -164,6 +172,17 @@ class ChallengeSwarm:
                 return f"ALREADY SOLVED — flag already confirmed: {self.confirmed_flag}", True
 
             normalized = flag.strip()
+
+            # Attempt guard — reserve spare attempts for manual use
+            spare = self._spare_attempts()
+            if spare > 0 and self._total_wrong >= self.meta.max_attempts - spare:
+                remaining = self.meta.max_attempts - self._total_wrong
+                return (
+                    f"ATTEMPT LIMIT — only {remaining} attempt(s) left out of "
+                    f"{self.meta.max_attempts}. Reserving {spare} for manual use. "
+                    "Verify the flag is correct before asking to submit.",
+                    False,
+                )
 
             # Dedup exact flags across all models
             if normalized in self._submitted_flags:
@@ -194,6 +213,7 @@ class ChallengeSwarm:
             else:
                 self._submit_count[model_spec] = wrong_count + 1
                 self._last_submit_time[model_spec] = time.monotonic()
+                self._total_wrong += 1
             return display, is_confirmed
 
     async def _run_solver(self, model_spec: str) -> SolverResult | None:

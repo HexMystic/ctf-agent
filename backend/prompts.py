@@ -22,6 +22,7 @@ class ChallengeMeta:
     connection_info: str = ""
     hints: list[dict[str, Any]] = field(default_factory=list)
     solves: int = 0
+    max_attempts: int = 0  # 0 = unlimited
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> ChallengeMeta:
@@ -36,6 +37,7 @@ class ChallengeMeta:
             connection_info=data.get("connection_info", ""),
             hints=data.get("hints", []),
             solves=data.get("solves", 0),
+            max_attempts=data.get("max_attempts", 0),
         )
 
 

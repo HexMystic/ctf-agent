@@ -285,7 +285,7 @@ class Solver:
         self.tracer.event("bump", insights=insights[:500])
         logger.info(f"[{self.agent_name}] Bumped with sibling insights")
 
-    def _result(self, status: str, run_steps: int | None = None, run_cost: float | None = None) -> SolverResult:
+    def _result(self, status: str) -> SolverResult:
         agent_usage = self.cost_tracker.by_agent.get(self.agent_name)
         cost = agent_usage.cost_usd if agent_usage else 0.0
         self.tracer.event("finish", status=status, flag=self._flag, confirmed=self._confirmed, cost_usd=round(cost, 4))
@@ -293,8 +293,8 @@ class Solver:
             flag=self._flag,
             status=status,
             findings_summary=self._findings[:2000],
-            step_count=run_steps if run_steps is not None else self._step_count[0],
-            cost_usd=run_cost if run_cost is not None else cost,
+            step_count=self._step_count[0],
+            cost_usd=cost,
             log_path=self.tracer.path,
         )
 
