@@ -67,6 +67,7 @@ async def do_spawn_swarm(deps: CoordinatorDeps, challenge_name: str) -> str:
         deps.challenge_metas[challenge_name] = ChallengeMeta.from_yaml(Path(ch_dir) / "metadata.yml")
 
     from backend.agents.swarm import ChallengeSwarm
+    from backend.models import FALLBACK_MODEL
 
     swarm = ChallengeSwarm(
         challenge_dir=deps.challenge_dirs[challenge_name],
@@ -75,6 +76,8 @@ async def do_spawn_swarm(deps: CoordinatorDeps, challenge_name: str) -> str:
         cost_tracker=deps.cost_tracker,
         settings=deps.settings,
         model_specs=deps.model_specs,
+        fallback_model=FALLBACK_MODEL,
+        parallel_models=getattr(deps, "parallel_models", False),
         no_submit=deps.no_submit,
         coordinator_inbox=deps.coordinator_inbox,
     )
@@ -88,6 +91,21 @@ async def do_spawn_swarm(deps: CoordinatorDeps, challenge_name: str) -> str:
                 "flag": result.flag,
                 "submit": "DRY RUN" if deps.no_submit else "confirmed by solver",
             }
+            if result.log_path:
+                try:
+                    from backend.writeup import append_flag, generate_writeup, update_index
+                    meta = deps.challenge_metas.get(challenge_name)
+                    wp_path = generate_writeup(
+                        challenge_name,
+                        meta.category if meta else "",
+                        result.flag,
+                        result.log_path,
+                    )
+                    append_flag("flags.txt", challenge_name, meta.category if meta else "", result.flag)
+                    update_index("writeups")
+                    logger.info("Write-up: %s | Flag appended to flags.txt", wp_path)
+                except Exception as exc:
+                    logger.warning("Write-up generation failed for %s: %s", challenge_name, exc)
 
     task = asyncio.create_task(_run_and_cleanup(), name=f"swarm-{challenge_name}")
     deps.swarm_tasks[challenge_name] = task
