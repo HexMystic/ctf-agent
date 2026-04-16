@@ -17,19 +17,21 @@ from pydantic_ai.settings import ModelSettings
 if TYPE_CHECKING:
     from backend.config import Settings
 
-# Default model specs — claude-sdk and codex providers use the new solver backends
+# Primary models — tried sequentially (first to last) before fallback
 DEFAULT_MODELS: list[str] = [
-    "claude-sdk/claude-opus-4-6/medium",
-    "claude-sdk/claude-opus-4-6/max",
     "codex/gpt-5.4",
     "codex/gpt-5.4-mini",
     "codex/gpt-5.3-codex",
 ]
 
+# Fallback model — only used if ALL primary models give up
+FALLBACK_MODEL: str = "claude-sdk/claude-sonnet-4-6/medium"
+
 # Context window sizes (tokens)
 CONTEXT_WINDOWS: dict[str, int] = {
     "us.anthropic.claude-opus-4-6-v1": 1_000_000,
     "claude-opus-4-6": 1_000_000,
+    "claude-sonnet-4-6": 200_000,
     "gpt-5.4": 1_000_000,
     "gpt-5.4-mini": 400_000,
     "gpt-5.3-codex": 1_000_000,
@@ -41,6 +43,7 @@ CONTEXT_WINDOWS: dict[str, int] = {
 VISION_MODELS: set[str] = {
     "us.anthropic.claude-opus-4-6-v1",
     "claude-opus-4-6",
+    "claude-sonnet-4-6",
     "gpt-5.4",
     "gpt-5.4-mini",
     "gemini-3-flash-preview",
